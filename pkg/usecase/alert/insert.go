@@ -18,7 +18,7 @@ import (
 )
 
 // プロンプトテンプレートファイルを埋め込み
-//go:embed prompt/title.md
+// //go:embed prompt/title.md
 
 // var titlePromptRaw string
 
@@ -33,8 +33,9 @@ var summaryPromptTmpl = template.Must(template.New("summary").Parse(summaryPromp
 const maxTitleLength = 100
 
 type alertSummary struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
+	Title       string             `json:"title"`
+	Description string             `json:"description"`
+	Attributes  []*model.Attribute `json:"attributes"`
 }
 
 func (u *UseCase) Insert(
@@ -64,12 +65,13 @@ func (u *UseCase) Insert(
 	// }
 	// alert.Description = description
 
-	summary, err := generateSummary(ctx, u.gemini, string(jsonData), 255)
+	summary, err := generateSummary(ctx, u.gemini, string(jsonData))
 	if err != nil {
 		return nil, goerr.Wrap(err, "failed to generate summary")
 	}
 	alert.Title = summary.Title
 	alert.Description = summary.Description
+	alert.Attributes = summary.Attributes
 
 	if err := u.repo.PutAlert(ctx, alert); err != nil {
 		return nil, err
@@ -91,7 +93,7 @@ func (s *alertSummary) validate() error {
 	return nil
 }
 
-func generateSummary(ctx context.Context, gemini adapter.Gemini, alertData string, maxLength int) (*alertSummary, error) {
+func generateSummary(ctx context.Context, gemini adapter.Gemini, alertData string) (*alertSummary, error) {
 
 	const maxRetries = 3
 	var failedExamples []string
@@ -100,7 +102,7 @@ func generateSummary(ctx context.Context, gemini adapter.Gemini, alertData strin
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		var buf bytes.Buffer
 		if err := summaryPromptTmpl.Execute(&buf, map[string]any{
-			"MaxLength":      maxLength,
+			"MaxTitleLength": maxTitleLength,
 			"AlertData":      alertData,
 			"FailedExamples": failedExamples,
 		}); err != nil {

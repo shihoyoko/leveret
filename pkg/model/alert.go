@@ -78,6 +78,6 @@ func (a *Attribute) Validate() error {
 	case AttributeTypeString, AttributeTypeNumber, AttributeTypeIPAddress, AttributeTypeDomain, AttributeTypeHash, AttributeTypeURL:
 		return nil
 	default:
-		return goerr.New("invalid attribute type")
+		return goerr.New("invalid attribute type", goerr.V("attribute_type", a.Type))
 	}
 }
