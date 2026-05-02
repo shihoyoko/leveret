@@ -23,6 +23,11 @@ type Firestore struct {
 	client       *firestore.Client
 }
 
+// ListHistoryByAlert implements Repository.
+func (r *Firestore) ListHistoryByAlert(ctx context.Context, alertID model.AlertID) ([]*model.History, error) {
+	panic("unimplemented")
+}
+
 var _ Repository = &Firestore{}
 
 // NewFirestore creates a new Firestore repository
