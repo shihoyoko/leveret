@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/m-mizutani/goerr/v2"
 	"github.com/m-mizutani/leveret/pkg/adapter"
@@ -118,6 +119,44 @@ func (s *Session) Send(ctx context.Context, message string) (*genai.GenerateCont
 			break
 		}
 
+		for _, candidate := range resp.Candidates {
+			if candidate.Content == nil {
+				continue
+			}
+
+			// Add function call content to history
+			s.history.Contents = append(s.history.Contents, candidate.Content)
+
+			for _, part := range candidate.Content.Parts {
+				funcCall := part.FunctionCall
+				if funcCall == nil {
+					continue
+				}
+
+				// Execute the tool
+				result, err := s.executeTool(ctx, funcCall)
+				if err != nil {
+					result = "Error: " + err.Error()
+				}
+
+				// Add function response to history
+				funcResp := &genai.FunctionResponse{
+					Name:     funcCall.Name,
+					Response: map[string]any{"result": result},
+				}
+				funcRespContent := &genai.Content{
+					Role:  genai.RoleUser,
+					Parts: []*genai.Part{{FunctionResponse: funcResp}},
+				}
+				s.history.Contents = append(s.history.Contents, funcRespContent)
+			}
+		}
+
+		// Save history to Cloud Storage and repository
+		if err := saveHistory(ctx, s.repo, s.storage, s.alertID, s.history); err != nil {
+			return nil, goerr.Wrap(err, "failed to save history")
+		}
+
 		return finalResp, nil
 	}
 
@@ -150,4 +189,41 @@ func hasFunctionCall(resp *genai.GenerateContentResponse) bool {
 		}
 	}
 	return false
+}
+
+func (s *Session) executeTool(ctx context.Context, funcCall *genai.FunctionCall) (string, error) {
+	if s.searchAlert == nil {
+		return "", goerr.New("tool not available")
+	}
+
+	// Marshal function call arguments to JSON
+	paramsJSON, err := json.Marshal(funcCall.Args)
+	if err != nil {
+		return "", goerr.Wrap(err, "failed to marshal function arguments")
+	}
+
+	// Display tool call information
+	fmt.Printf("\n🔧 Calling tool: %s\n", funcCall.Name)
+	var argsFormatted map[string]any
+	if err := json.Unmarshal(paramsJSON, &argsFormatted); err == nil {
+		for key, value := range argsFormatted {
+			fmt.Printf("   %s: %v\n", key, value)
+		}
+	}
+
+	// Execute the tool
+	result, err := s.searchAlert.Execute(ctx, paramsJSON)
+	if err != nil {
+		fmt.Printf("❌ Tool execution failed: %v\n", err)
+		return "", goerr.Wrap(err, "tool execution failed")
+	}
+
+	// Display result preview (first 200 chars)
+	resultPreview := result
+	if len(result) > 200 {
+		resultPreview = result[:200] + "..."
+	}
+	fmt.Printf("✅ Tool result:\n%s\n\n", resultPreview)
+
+	return result, nil
 }

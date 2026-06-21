@@ -6,6 +6,15 @@ import (
 	"github.com/m-mizutani/leveret/pkg/model"
 )
 
+// SearchAlertsInput contains parameters for searching alerts
+type SearchAlertsInput struct {
+	Field    string // Field path within Data (auto-prefixed with "Data.")
+	Operator string // Firestore operator
+	Value    any    // Value to compare
+	Limit    int    // Max results (default: 10, max: 100)
+	Offset   int    // Skip count for pagination
+}
+
 // Repository defines the interface for alert data persistence
 type Repository interface {
 	// PutAlert saves an alert to the repository
@@ -31,4 +40,7 @@ type Repository interface {
 
 	// ListHistoryByAlert retrieves conversation histories for a specific alert
 	ListHistoryByAlert(ctx context.Context, alertID model.AlertID) ([]*model.History, error)
+
+	// SearchAlerts searches alerts by field conditions in Data
+	SearchAlerts(ctx context.Context, input *SearchAlertsInput) ([]*model.Alert, error)
 }
