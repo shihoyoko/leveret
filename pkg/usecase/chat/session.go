@@ -8,27 +8,30 @@ import (
 	"github.com/m-mizutani/leveret/pkg/adapter"
 	"github.com/m-mizutani/leveret/pkg/model"
 	"github.com/m-mizutani/leveret/pkg/repository"
+	"github.com/m-mizutani/leveret/pkg/tool/alert"
 	"google.golang.org/genai"
 )
 
 // Session manages an interactive chat session for alert analysis
 type Session struct {
-	repo    repository.Repository
-	gemini  adapter.Gemini
-	storage adapter.Storage
-	alertID model.AlertID
-	alert   *model.Alert
-	history *model.History
+	repo        repository.Repository
+	gemini      adapter.Gemini
+	storage     adapter.Storage
+	searchAlert *alert.SearchAlerts
+	alertID     model.AlertID
+	alert       *model.Alert
+	history     *model.History
 }
 
 // NewInput contains parameters for creating a new chat session
 type NewInput struct {
 	// repo、gemini、storage は外部とのやりとりのためのインターフェース
-	Repo      repository.Repository
-	Gemini    adapter.Gemini
-	Storage   adapter.Storage
-	AlertID   model.AlertID
-	HistoryID *model.HistoryID // Optional: specify to continue existing conversation
+	Repo        repository.Repository
+	Gemini      adapter.Gemini
+	Storage     adapter.Storage
+	AlertID     model.AlertID
+	HistoryID   *model.HistoryID    // Optional: specify to continue existing conversation
+	SearchAlert *alert.SearchAlerts // Optional: for searching similar alerts
 }
 
 func New(ctx context.Context, input NewInput) (*Session, error) {
@@ -50,16 +53,26 @@ func New(ctx context.Context, input NewInput) (*Session, error) {
 	}
 
 	return &Session{
-		repo:    input.Repo,
-		gemini:  input.Gemini,
-		storage: input.Storage,
-		alert:   alert,
-		alertID: input.AlertID,
-		history: history,
+		repo:        input.Repo,
+		gemini:      input.Gemini,
+		storage:     input.Storage,
+		searchAlert: input.SearchAlert,
+		alert:       alert,
+		alertID:     input.AlertID,
+		history:     history,
 	}, nil
 }
 
 func (s *Session) Send(ctx context.Context, message string) (*genai.GenerateContentResponse, error) {
+
+	// Generate title from first user inpuy if this is a new history
+	if len(s.history.Contents) == 0 {
+		title, err := generateTitle(ctx, s.gemini, message)
+		if err != nil {
+			return nil, goerr.Wrap(err, "failed to generate title")
+		}
+		s.history.Title = title
+	}
 
 	// Build system prompt with alert data
 	alertData, err := json.MarshalIndent(s.alert.Data, "", "  ")
@@ -75,6 +88,37 @@ func (s *Session) Send(ctx context.Context, message string) (*genai.GenerateCont
 	// Generate response
 	config := &genai.GenerateContentConfig{
 		SystemInstruction: genai.NewContentFromText(systemPrompt, ""),
+	}
+
+	if s.searchAlert != nil {
+		config.Tools = []*genai.Tool{{
+			FunctionDeclarations: []*genai.FunctionDeclaration{
+				s.searchAlert.FunctionDeclaration(),
+			},
+		}}
+	}
+
+	const macIterations = 10
+	var finalResp *genai.GenerateContentResponse
+
+	for i := 0; i < macIterations; i++ {
+		resp, err := s.gemini.GenerateContent(ctx, s.history.Contents, config)
+		if err != nil {
+			return nil, goerr.Wrap(err, "failed to generate content")
+		}
+
+		finalResp = resp
+
+		// Check if response contains function calls
+		if !hasFunctionCall(resp) {
+			// No function call, this is the final response
+			if len(resp.Candidates) > 0 && resp.Candidates[0].Content != nil {
+				s.history.Contents = append(s.history.Contents, resp.Candidates[0].Content)
+			}
+			break
+		}
+
+		return finalResp, nil
 	}
 
 	resp, err := s.gemini.GenerateContent(ctx, s.history.Contents, config)
@@ -93,4 +137,17 @@ func (s *Session) Send(ctx context.Context, message string) (*genai.GenerateCont
 	}
 
 	return resp, nil
+}
+
+func hasFunctionCall(resp *genai.GenerateContentResponse) bool {
+	for _, candidate := range resp.Candidates {
+		if candidate.Content != nil {
+			for _, part := range candidate.Content.Parts {
+				if part.FunctionCall != nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

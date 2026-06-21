@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"sort"
 
 	"cloud.google.com/go/firestore"
 	"github.com/m-mizutani/goerr/v2"
@@ -25,7 +26,39 @@ type Firestore struct {
 
 // ListHistoryByAlert implements Repository.
 func (r *Firestore) ListHistoryByAlert(ctx context.Context, alertID model.AlertID) ([]*model.History, error) {
-	panic("unimplemented")
+	client, err := r.getClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	query := client.Collection(historyCollection).
+		Where("AlertID", "==", alertID)
+
+	iter := query.Documents(ctx)
+	defer iter.Stop()
+
+	var histories []*model.History
+	for {
+		doc, err := iter.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return nil, goerr.Wrap(err, "failed to iterate histories for alert", goerr.Value("alert_id", alertID))
+		}
+
+		var history model.History
+		if err := doc.DataTo(&history); err != nil {
+			return nil, goerr.Wrap(err, "failed to parse history data", goerr.Value("id", doc.Ref.ID))
+		}
+		histories = append(histories, &history)
+	}
+
+	sort.Slice(histories, func(i, j int) bool {
+		return histories[i].CreatedAt.Before(histories[j].CreatedAt)
+	})
+
+	return histories, nil
 }
 
 var _ Repository = &Firestore{}
