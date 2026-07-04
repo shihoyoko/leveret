@@ -13,9 +13,10 @@ var errToolNotFound = goerr.New("tool not found")
 
 // Registry manages available tools for the LLM
 type Registry struct {
-	tools     map[string]Tool
-	allTools  []Tool
-	toolSpecs map[*genai.Tool]bool
+	tools        map[string]Tool
+	allTools     []Tool
+	enabledTools []Tool
+	toolSpecs    map[*genai.Tool]bool
 }
 
 // New creates a new tool registry with the given tools
@@ -81,7 +82,7 @@ func (r *Registry) Flags() []cli.Flag {
 func (r *Registry) Init(ctx context.Context, client *Client) error {
 	var enabledTools []string
 
-	for _, t := range r.allTools {
+	for _, t := range r.enabledTools {
 		// Initialize tool and check if enabled
 		enabled, err := t.Init(ctx, client)
 		if err != nil {
@@ -94,6 +95,7 @@ func (r *Registry) Init(ctx context.Context, client *Client) error {
 		}
 
 		// Register enabled tool
+		r.enabledTools = append(r.enabledTools, t)
 		spec := t.Spec()
 		if spec == nil || len(spec.FunctionDeclarations) == 0 {
 			continue

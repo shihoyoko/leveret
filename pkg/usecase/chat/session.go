@@ -132,6 +132,7 @@ func (s *Session) Send(ctx context.Context, message string) (*genai.GenerateCont
 			}
 
 			// Add function call content to history
+			var respParts []*genai.Part
 			s.history.Contents = append(s.history.Contents, candidate.Content)
 
 			for _, part := range candidate.Content.Parts {
@@ -150,11 +151,19 @@ func (s *Session) Send(ctx context.Context, message string) (*genai.GenerateCont
 				}
 
 				// Add function response to history
-				funcRespContent := &genai.Content{
-					Role:  genai.RoleUser,
-					Parts: []*genai.Part{{FunctionResponse: funcResp}},
+				// funcRespContent := &genai.Content{
+				// 	Role:  genai.RoleUser,
+				// 	Parts: []*genai.Part{{FunctionResponse: funcResp}},
+				// }
+				respParts = append(respParts, &genai.Part{FunctionResponse: funcResp})
+				if len(respParts) > 0 {
+					s.history.Contents = append(s.history.Contents, &genai.Content{
+						Role:  genai.RoleUser,
+						Parts: respParts,
+					})
 				}
-				s.history.Contents = append(s.history.Contents, funcRespContent)
+
+				// /s.history.Contents = append(s.history.Contents, funcRespContent)
 			}
 		}
 	}
